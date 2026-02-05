@@ -1,3 +1,4 @@
+//! THIS IS NOT PART OF LIBRRARY, JUST TEST FOR LIBRARY, DONT SHIP IT, IGNORE UNSAFE CODE AND TYPOS !
 //This entire code is copy-pasted from w2school couse im too lazy to write test client and this works
 //If you find this debug_client.c clean... it was not me. I wrote every other file not this one
 #include <arpa/inet.h>
