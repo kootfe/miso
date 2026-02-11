@@ -1,15 +1,40 @@
 //Hello there!
 #include "miso.h"
 #include <errno.h>
-#include <stdio.h>
+#include <netinet/in.h>
+#include <sys/epoll.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
 
-//RESERVED IF YOU TOUCH THIS IM BITING YOU
-static int _miso_server_init_ip4(miso_server_t *server, enum __socket_type sock, enum miso_block_type block)
+int miso_addr_crt_ip4(const char *ip, uint16_t port, miso_addr_t *addr)
+{
+    memset(addr, 0, sizeof(*addr));
+    struct sockaddr_in *addr_in = (struct sockaddr_in*)&addr->addr;
+    addr->ip_type = IPv4;
+    addr->addrlen = sizeof(struct sockaddr_in);
+    addr_in->sin_family = AF_INET;
+    addr_in->sin_port = htons(port);
+    if (inet_pton(AF_INET, ip, &addr_in->sin_addr) != 1) return -1;
+    return 0;
+}
+
+int miso_addr_crt_ip6(const char *ip, uint16_t port, miso_addr_t *addr)
+{
+    memset(addr, 0, sizeof(*addr));
+    struct sockaddr_in6 *addr_in = (struct sockaddr_in6*)&addr->addr;
+    addr->ip_type = IPv6;
+    addr->addrlen = sizeof(struct sockaddr_in);
+    addr_in->sin6_family = AF_INET6;
+    addr_in->sin6_port = htons(port);
+    if (inet_pton(AF_INET6, ip, &addr_in->sin6_addr) != 1) return -1;
+    return 0;
+}
+
+static int _miso_server_init(miso_server_t *server, enum __socket_type sock, enum miso_block_type block)
 {
     if (!(server->init_flags & MISO_INIT_ADDR)) { 
         server->error = MISO_ERR_MISSING_ADDR;
@@ -30,108 +55,160 @@ static int _miso_server_init_ip4(miso_server_t *server, enum __socket_type sock,
     }
 
     int yes = 1;
-    int sock_opt_return = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
-    if (sock_opt_return < 0) {
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes) < 0) {
         server->error = MISO_ERR_SOCKOPT;
-        server->last_errno = errno;
-        close(fd);
-        server->server_fd = -1;
-        return -1;
+        goto FAIL;
     }
 
     int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) {
+        server->error = MISO_ERR_FCNTL_FLAG_GET;
+        goto FAIL;
+    }
 
     switch (block) {
         case MISO_BLOCK_OFF:
-            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+            if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+                server->error = MISO_ERR_FCNTL_FLAG_SET;
+                goto FAIL;
+            }
             break;;
         case MISO_BLOCK_ON:
-            fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+            if (fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+                server->error = MISO_ERR_FCNTL_FLAG_SET;
+                goto FAIL;
+            }
             break;;
-        default: break;; //Yeha we dont take action lol :p
+        default: break;;
     }
 
     server->server_fd = fd;
 
-    int bind_ret = bind(fd, (struct sockaddr*)&server->addr.addr, server->addr.addrlen);
-    if (bind_ret < 0) {
+    if (bind(fd, (struct sockaddr*)&server->addr.addr, server->addr.addrlen) < 0) {
         server->error = errno == EADDRINUSE ? MISO_ERR_ALREADY_IN_USE : MISO_ERR_BIND;
         server->last_errno = errno;
         close(fd);
         server->server_fd = -1;
         return -1;
     }
+
     server->init_flags |= MISO_INIT_SERVER;
     server->error = MISO_OK;
     return 0;
+
+FAIL:
+    server->server_fd = -1;
+    server->last_errno = errno;
+    close(fd);
+    return -1;
 }
 
-int miso_addr_crt_ip4(ip4_t ip, uint16_t port, miso_addr_t *addr)
+static inline int _miso_server_init_ip6(miso_server_t *server, enum __socket_type sock, enum miso_block_type block, int onlyipv6)
 {
-    memset(addr, 0, sizeof(*addr));
-    struct sockaddr_in *addr_in = (struct sockaddr_in*)&addr->addr;
-    addr->ip_type = IPv4;
-    addr->addrlen = sizeof(struct sockaddr_in);
-    addr_in->sin_family = AF_INET; //ipv4 tcp
-    addr_in->sin_addr.s_addr = ip;
-    addr_in->sin_port = htons(port);
-    return 0;
+    if (_miso_server_init(server, sock, block) < 0) {
+        server->error = MISO_ERR;
+        return -1;
+    }
+
+    int ret;
+    int flag = onlyipv6 ? 1 : 0;
+    ret = setsockopt(server->server_fd, IPPROTO_IPV6, IPV6_V6ONLY, &flag, sizeof(flag));
+    if (ret < 0) server->error = MISO_ERR_SOCKOPT;
+    return ret;
 }
 
-int miso_server_init_ip4_tcp(miso_server_t *server, enum miso_block_type non_block)
+static inline int _miso_server_init_ip4_tcp(miso_server_t *server, enum miso_block_type non_block)
 {
-    int ret = _miso_server_init_ip4(server, SOCK_STREAM, non_block);
+    int ret = _miso_server_init(server, SOCK_STREAM, non_block);
     server->type = TCP;
     return ret;
 }
 
-int miso_server_init_ip4_udp(miso_server_t *server, enum miso_block_type non_block)
+static inline int _miso_server_init_ip4_udp(miso_server_t *server, enum miso_block_type non_block)
 {
-    int ret = _miso_server_init_ip4(server, SOCK_DGRAM, non_block);
+    int ret = _miso_server_init(server, SOCK_DGRAM, non_block);
     server->type = UDP;
     return ret;
 }
 
-int miso_server_crt_ip4(ip4_t ip, uint16_t port, enum miso_block_type non_block, enum miso_server_type type, miso_server_t *out)
+static inline int _miso_server_init_ip6_tcp(miso_server_t *server, enum miso_block_type non_block)
+{
+    int ret = _miso_server_init_ip6(server, SOCK_STREAM, non_block, 0);
+    server->type = TCP;
+    return ret;
+}
+
+static inline int _miso_server_init_ip6_udp(miso_server_t *server, enum miso_block_type non_block)
+{
+    int ret = _miso_server_init_ip6(server, SOCK_DGRAM, non_block, 0);
+    server->type = UDP;
+    return ret;
+}
+
+int miso_server_crt_ip4(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_server_type type, miso_server_t *out)
 {
     miso_server_t server = {0};
 
-    int addr_crt_ret = miso_addr_crt_ip4(ip, port, &server.addr);
-    if (addr_crt_ret < 0) {
+    if (miso_addr_crt_ip4(ip, port, &server.addr) < 0) {
         server.error = MISO_ERR_ADDR;
         goto fail;
     }
 
     server.init_flags |= MISO_INIT_ADDR;
 
-
-    int srv_init_ret = 0;
+    int srv_init_ret = -1;
     switch (type) {
-        case TCP:
-            srv_init_ret = miso_server_init_ip4_tcp(&server, non_block);
-            break;;
-        case UDP:
-            srv_init_ret = miso_server_init_ip4_udp(&server, non_block);
-            break;;
+        case TCP: srv_init_ret = _miso_server_init_ip4_tcp(&server, non_block); break;;
+        case UDP: srv_init_ret = _miso_server_init_ip4_udp(&server, non_block); break;;
         default: break;;
     }
 
-    if (srv_init_ret < 0)
-        goto fail;
+    if (srv_init_ret < 0) goto fail;
 
     server.error = MISO_OK;
+    server.last_errno = 0;
     *out = server;
     return 0;
 
 fail:
     *out = server;
     return -1;
+}
 
+int miso_server_crt_ip6(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_server_type type, miso_server_t *out)
+{
+    miso_server_t server = {0};
+
+    if (miso_addr_crt_ip6(ip, port, &server.addr) < 0) {
+        server.error = MISO_ERR_ADDR;
+        goto fail;
+    }
+
+    server.init_flags |= MISO_INIT_ADDR;
+
+    int srv_init_ret = -1;
+    switch (type) {
+        case TCP: srv_init_ret = _miso_server_init_ip6_tcp(&server, non_block); break;;
+        case UDP: srv_init_ret = _miso_server_init_ip6_udp(&server, non_block); break;;
+        default: break;;
+    }
+
+    if (srv_init_ret < 0) goto fail;
+
+    server.error = MISO_OK;
+    server.last_errno = 0;
+    *out = server;
+    return 0;
+
+fail:
+    *out = server;
+    return -1;
 }
 
 int miso_server_listen(miso_server_t *server, int backlog)
 {
     if (!server) return -1;
+    server->error = MISO_OK;
 
     if (backlog < 1) server->error = MISO_ERR_INVALID_BACKLOG;
     else if (!(server->init_flags & MISO_INIT_ADDR))  server->error = MISO_ERR_MISSING_ADDR;
@@ -145,29 +222,77 @@ int miso_server_listen(miso_server_t *server, int backlog)
         server->last_errno = errno;
         return -1;
     }
-    server->error = MISO_OK;
+    server->last_errno = 0;
     server->init_flags |= MISO_INIT_LISTEN;
     return 0;
 }
 
-typedef int(*accept_f_t)(struct sockaddr_in *addr, int client_fd, void *buf, size_t bufsize);
-
-int miso_server_accept(miso_server_t *server, accept_f_t func, void* out, size_t outlen)
+int miso_server_accept(miso_server_t *server, miso_conn_t *out, enum miso_block_type block)
 {
     if (!server || server->server_fd < 0) return -1;
+    if (!out || server->type != TCP) {
+        server->error = MISO_ERR;
+        return -1;
+    }
 
     struct sockaddr_in addr = {0};
     socklen_t addrlen = sizeof(addr);
 
-    int client_fd = accept(server->server_fd, (struct sockaddr*)&addr, &addrlen);
-    if (client_fd < 0) {
- //       server->error = MISO_ERR_ACCEPT;
+    int fd = accept(server->server_fd, (struct sockaddr*)&addr, &addrlen);
+    if (fd < 0) {
+        server->error = MISO_ERR_ACCEPT;
         server->last_errno = errno;
         return -1;
     }
 
-    int n = func(&addr, client_fd, out, outlen);
-    return n; // return bytes received or whatever func returns
-}
-//This is an easter egg
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) {
+        server->error = MISO_ERR_FCNTL_FLAG_GET;
+        server->last_errno = errno;
+        close(fd);
+        return -1;
+    }
 
+    switch (block) {
+        case MISO_BLOCK_OFF:
+            if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+                server->error = MISO_ERR_FCNTL_FLAG_SET;
+                server->last_errno = errno;
+                close(fd);
+                return -1;
+            }
+            break;;
+        case MISO_BLOCK_ON:
+            if (fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+                server->error = MISO_ERR_FCNTL_FLAG_SET;
+                server->last_errno = errno;
+                close(fd);
+                return -1;
+            }
+            break;;
+        default: break;;
+    }
+
+    miso_conn_t conn = {0};
+    conn.fd = fd;
+
+    *out = conn;
+    return 0;
+}
+
+int miso_epoll_create(miso_epoll_t *ep, int max_events) 
+{
+    ep->fd = epoll_create1(0);
+    if (ep->fd < 0) return -1;
+    ep->events = calloc(max_events, sizeof(struct epoll_event));
+    ep->max_events = max_events;
+    return 0;
+}
+
+int miso_epoll_add(miso_epoll_t *ep, int fd, uint32_t events) 
+{
+    struct epoll_event ev = {0};
+    ev.events = events;
+    ev.data.fd = fd;
+    return epoll_ctl(ep->fd, EPOLL_CTL_ADD, fd, &ev);
+}
