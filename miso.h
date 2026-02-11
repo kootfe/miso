@@ -4,8 +4,8 @@
 #include <stdint.h>
 #include "arpa/inet.h"
 #include <sys/socket.h>
+#include <sys/epoll.h>
 
-typedef int(*accept_f_t)(struct sockaddr_in *addr, int client_fd, void *buf, size_t bufsize);
 
 #define ip4(a) a //for old code compability
 #define MISO_ADDR_ANY "0.0.0.0"
@@ -32,6 +32,7 @@ enum miso_block_type {
 //But backward compability!
 typedef enum miso_error {
     MISO_OK = 0,
+    MISO_ERR,
     MISO_ERR_ALREADY_IN_USE,
     MISO_ERR_BUSY,
     MISO_ERR_SOCK,
@@ -77,10 +78,32 @@ typedef struct miso_server {
     enum miso_server_type type;
 } miso_server_t;
 
+typedef struct miso_conn {
+    int fd;
+    struct sockaddr_storage addr;
+    socklen_t sock_len;
+    enum miso_local_status_flags status;
+
+    uint8_t *rbuff;
+    size_t rbuf_cap, rbuf_len;
+
+    uint8_t *wbuf;
+    size_t wbuf_cap, wbuf_len;
+
+    void *userdata;
+} miso_conn_t;
+
+typedef struct miso_epoll {
+    int max_events;
+    int fd;
+    struct epoll_event *events;
+} miso_epoll_t;
+
 static inline const char *miso_errstr(miso_error_t error)
 {
     switch (error) {
         case MISO_OK: return "Success";
+        case MISO_ERR: return "Generic error or no special code for this error.";
         case MISO_ERR_ALREADY_IN_USE: return "Address or port already in use";
         case MISO_ERR_BUSY: return "Resource busy or locked";
         case MISO_ERR_SOCK: return "Failed to create socket";
@@ -122,7 +145,7 @@ int miso_server_crt_ip4(const char *ip, uint16_t port, enum miso_block_type non_
  * For UDP, this is a no-op.
  */
 int miso_server_listen(miso_server_t *server, int backlog);
-int miso_server_accept(miso_server_t *server, accept_f_t func, void* out, size_t outlen);
+int miso_server_accept(miso_server_t *server, miso_conn_t *out, enum miso_block_type block);
 #endif
 
 /*
