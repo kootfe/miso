@@ -1,3 +1,5 @@
+//Miso Lib Rule. last_errno is never reset.
+//error only reset on function start, not end.
 #ifndef MISO_H
 #define MISO_H
 
@@ -81,7 +83,7 @@ typedef struct miso_server {
 typedef struct miso_conn {
     int fd;
     struct sockaddr_storage addr;
-    socklen_t sock_len;
+    socklen_t addrlen;
     enum miso_local_status_flags status;
 
     uint8_t *rbuff;
@@ -125,13 +127,14 @@ static inline const char *miso_errstr(miso_error_t error)
 }
 
 /*
- *  Miso Address Create IPv4
- *  Creates an address for server as struct, for IPv4 (TCP/UDP)
- *  - ip: IPv4 address string
+ *  Miso Address Create
+ *  Creates an address for server as struct
+ *  - ip: address string
  *  - port: port
  *  - addr: pointer to miso_addr_t output
+ *  - ipv6: 0 -> ipv4, non-0 -> ipv6
  */
-int miso_addr_crt_ip4(const char *ip, uint16_t port, miso_addr_t *addr);
+int miso_addr_crt(const char *ip, uint16_t port, miso_addr_t *addr, int ipv6);
 
 /*
  * Miso Server Create IPv4 (TCP or UDP)
@@ -146,6 +149,29 @@ int miso_server_crt_ip4(const char *ip, uint16_t port, enum miso_block_type non_
  */
 int miso_server_listen(miso_server_t *server, int backlog);
 int miso_server_accept(miso_server_t *server, miso_conn_t *out, enum miso_block_type block);
+
+/*
+ * Miso Server Create IPv6 (TCP or UDP)
+ * - type: TCP / UDP
+ */
+int miso_server_crt_ip6(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_server_type type, miso_server_t *out);
+
+/*
+ * Miso Epoll Create
+ * - ep: pointer to miso_epoll_t struct
+ * - max_events: maximum number of events to allocate
+ */
+int miso_epoll_create(miso_epoll_t *ep, int max_events);
+
+/*
+ * Miso Epoll Add FD
+ * - ep: pointer to miso_epoll_t
+ * - fd: file descriptor to watch
+ * - events: EPOLLIN, EPOLLOUT, etc
+ */
+int miso_epoll_add(miso_epoll_t *ep, int fd, uint32_t events);
+
+
 #endif
 
 /*
