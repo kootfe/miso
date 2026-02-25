@@ -1,4 +1,5 @@
-#include "../miso.h"
+#define MISO_INTERNAL_ALLOW_USAGE
+#include "../miso_internal.h"
 #include <fcntl.h>
 
 int _miso_set_blocking(int fd, enum miso_block_type block, miso_error_t *error)

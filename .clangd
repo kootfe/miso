@@ -1,0 +1,11 @@
+CompileFlags:
+  Add: [-std=c99, -Wall, -Wextra]
+
+Index:
+  Background: true
+
+Diagnostics:
+  ClangTidy: true
+
+Format:
+  Style: file   # will look for .clang-format if you have one

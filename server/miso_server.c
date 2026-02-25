@@ -7,9 +7,8 @@
 #include "../miso_internal.h"
 #include "../miso_backward.h"
 
-int _miso_server_init(miso_server_t *server, enum __socket_type sock, enum miso_block_type block)
+int miso_server_sock(miso_server_t *server, enum __socket_type sock, enum miso_block_type block)
 {
-    server->error = MISO_OK;
     if (!(server->init_flags & MISO_INIT_ADDR)) { 
         server->error = MISO_ERR_MISSING_ADDR;
         return -1;
@@ -19,7 +18,7 @@ int _miso_server_init(miso_server_t *server, enum __socket_type sock, enum miso_
         server->error = MISO_ERR_ALREADY_INITIALIZED_SERVER;
         return -1;
     }
-int fd = socket(server->addr.addr.ss_family, sock, 0);
+    int fd = socket(server->addr.addr.ss_family, sock, 0);
     if (fd < 0) {
         server->server_fd = -1;
         server->last_errno = errno;
@@ -36,14 +35,32 @@ int fd = socket(server->addr.addr.ss_family, sock, 0);
     if (_miso_set_blocking(fd, block, &server->error) < 0) goto FAIL;
 
     server->server_fd = fd;
+    return fd;
 
+FAIL:
+    server->server_fd = -1;
+    server->last_errno = errno;
+    close(fd);
+    return -1;
+}
+
+int miso_server_bind(miso_server_t *server, int fd)
+{
     if (bind(fd, (struct sockaddr*)&server->addr.addr, server->addr.addrlen) < 0) {
         server->error = errno == EADDRINUSE ? MISO_ERR_ALREADY_IN_USE : MISO_ERR_BIND;
-        server->last_errno = errno;
-        close(fd);
-        server->server_fd = -1;
         return -1;
     }
+    return 0;
+}
+
+int _miso_server_init(miso_server_t *server, enum __socket_type sock, enum miso_block_type block)
+{
+    server->error = MISO_OK;
+    int fd = miso_server_sock(server, sock, block);
+    if (fd < 0)
+        goto FAIL;
+
+    if (miso_server_bind(server, fd) < 0) goto FAIL;
 
     server->init_flags |= MISO_INIT_SERVER;
     return 0;
@@ -70,7 +87,7 @@ int _miso_server_init_ip6(miso_server_t *server, enum __socket_type sock, enum m
     return ret;
 }
 
-int _miso_server_gen(miso_server_t *server, enum miso_block_type non_block, enum miso_server_type type, int only_ipv6)
+int _miso_server_gen(miso_server_t *server, enum miso_block_type non_block, enum miso_protocol_type type, int only_ipv6)
 {
     int ret = server->addr.ip_type == IPv4 ?
         _miso_server_init(server, type == UDP ? SOCK_DGRAM : SOCK_STREAM, non_block) :
@@ -79,7 +96,7 @@ int _miso_server_gen(miso_server_t *server, enum miso_block_type non_block, enum
     return ret;
 }
 
-int miso_server_crt_ip4(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_server_type type, miso_server_t *out)
+int miso_server_crt_ip4(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_protocol_type type, miso_server_t *out)
 {
     miso_server_t server = {0};
     server.error = MISO_OK;
@@ -108,7 +125,7 @@ fail:
     return -1;
 }
 
-int miso_server_crt_ip6(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_server_type type, miso_server_t *out)
+int miso_server_crt_ip6(const char *ip, uint16_t port, enum miso_block_type non_block, enum miso_protocol_type type, miso_server_t *out)
 {
     miso_server_t server = {0};
     server.error = MISO_OK;
