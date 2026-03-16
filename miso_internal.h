@@ -2,7 +2,7 @@
 #define MISO_INTERNAL_H
 
 #ifndef MISO_INTERNAL_ALLOW_USAGE
-#error "Do not use internal header!"
+#   error "Do not use internal header!"
 #endif
 
 #include "miso.h"
